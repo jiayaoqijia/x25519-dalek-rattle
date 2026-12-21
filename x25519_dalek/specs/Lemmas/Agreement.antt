@@ -1,0 +1,83 @@
+-- Copyright 2026 The x25519-dalek-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Both sides of a key exchange get the same shared secret: `agreement`.
+--
+-- The statement is about X25519 on bytes alone, for all 32 bytes as either secret key. The proof goes through the
+-- curve: a public key is the u-coordinate of a multiple of the base point, and so is the shared secret, by the product
+-- of the two scalars.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+from Rattle.x25519_dalek.specs use
+    basepoint, decode_scalar, decode_u_coordinate, encode_u_coordinate, ladder, p, public_key, x25519
+from Rattle.x25519_dalek.specs.Lemmas.Bytes use AreBytes, decode-encode, decode_scalar-is
+from Rattle.x25519_dalek.specs.Lemmas.Curve use Fine, Spot, spot
+from Rattle.x25519_dalek.specs.Lemmas.Field use is_over, minus, over-small
+from Rattle.x25519_dalek.specs.Lemmas.Ladder use ladder-is, u_of
+from Rattle.x25519_dalek.specs.Lemmas.Multiples use mult, mult-fine, mult-mult
+from native.List use length, replicate
+from std.List use List
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The base point of edwards25519 (RFC 7748, section 4.1).
+abbrev pub base : Spot
+base =
+    spot 15112221349535400772501151409588531511454012693041857206046113283949847762202
+      46316835694926478169428394003475163141307993866256225615783033603165251855960
+
+pub base-fine : Fine base
+base-fine = record { x_small = omega; y_small = omega; on = refl }
+
+-- Its u-coordinate is 9.
+pub base-u : u_of base ≡ 9
+unfolding u_of
+base-u = is_over 9 (1 + base.y) (1 + minus base.y) omega omega refl
+
+u-small : (P : Spot) → u_of P < p
+unfolding u_of
+u-small P = over-small _ _
+
+scalar-small : (k : List ℕ) → length k ≡ 32 → AreBytes k → decode_scalar k < 2 ^ 255
+scalar-small k size small = omega only (decode_scalar-is k size small)
+
+-- X25519 on the u-coordinate of a point gives that of a multiple.
+pub x25519-point : (k u : List ℕ) (P : Spot) → length k ≡ 32 → AreBytes k → Fine P
+    → decode_u_coordinate u % p ≡ u_of P
+    → x25519 k u ≡ encode_u_coordinate (u_of (mult (decode_scalar k) P))
+unfolding x25519
+x25519-point k u P size small fine is =
+    ap (λ n. encode_u_coordinate (ladder (decode_scalar k) n)) is
+      ∙ ap encode_u_coordinate (ladder-is (decode_scalar k) P fine (scalar-small k size small))
+
+-- The shared secret, for a u-coordinate that belongs to a point.
+twice : (a b u : List ℕ) (P : Spot) → length a ≡ 32 → AreBytes a → length b ≡ 32 → AreBytes b → Fine P
+    → decode_u_coordinate u % p ≡ u_of P
+    → x25519 a (x25519 b u) ≡ encode_u_coordinate (u_of (mult (decode_scalar a * decode_scalar b) P))
+twice a b u P a_size a_small b_size b_small fine is =
+    let q = mult (decode_scalar b) P in
+    let decoded : decode_u_coordinate (x25519 b u) % p ≡ u_of q =
+        ap (λ s. decode_u_coordinate s % p) (x25519-point b u P b_size b_small fine is)
+          ∙ decode-encode (u_of q) (u-small q) in
+    x25519-point a (x25519 b u) q a_size a_small (mult-fine (decode_scalar b) P fine) decoded
+      ∙ ap (λ r. encode_u_coordinate (u_of r)) (mult-mult (decode_scalar a) (decode_scalar b) P fine)
+
+pub commutes : (a b u : List ℕ) (P : Spot) → length a ≡ 32 → AreBytes a → length b ≡ 32 → AreBytes b → Fine P
+    → decode_u_coordinate u % p ≡ u_of P
+    → x25519 a (x25519 b u) ≡ x25519 b (x25519 a u)
+commutes a b u P a_size a_small b_size b_small fine is =
+    twice a b u P a_size a_small b_size b_small fine is
+      ∙ ap (λ n. encode_u_coordinate (u_of (mult n P))) {y = decode_scalar b * decode_scalar a} omega
+      ∙ sym (twice b a u P b_size b_small a_size a_small fine is)
+
+base-decodes : decode_u_coordinate basepoint % p ≡ u_of base
+unfolding decode_u_coordinate replicate
+base-decodes = sym base-u
+
+pub public_key-is : (k : List ℕ) → length k ≡ 32 → AreBytes k
+    → public_key k ≡ encode_u_coordinate (u_of (mult (decode_scalar k) base))
+public_key-is k size small = x25519-point k basepoint base size small base-fine base-decodes
+
+pub agreement : (a b : List ℕ) → length a ≡ 32 → AreBytes a → length b ≡ 32 → AreBytes b
+    → x25519 a (public_key b) ≡ x25519 b (public_key a)
+agreement a b a_size a_small b_size b_small =
+    commutes a b basepoint base a_size a_small b_size b_small base-fine base-decodes

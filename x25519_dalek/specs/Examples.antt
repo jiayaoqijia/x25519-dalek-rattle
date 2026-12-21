@@ -1,0 +1,167 @@
+-- Copyright 2026 The x25519-dalek-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Checks of the definition itself: it gives the two single test vectors of section 5.2 of RFC 7748, and the keys and the
+-- shared secret of section 6.1. The proof checker runs the 255 passes.
+--
+-- It can't compute the last line, since the power p - 2 is too large. So the result stands here as a number, and it
+-- checks that this times z_2 is x_2, and that z_2 isn't 0.
+
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌<◌
+from Rattle.x25519_dalek.specs use
+    add, basepoint, clamped, cswap_first, decode_scalar, decode_u_coordinate, encode_u_coordinate, ladder, mul, p, pass,
+    passes, public_key, sub, x25519
+from Rattle.x25519_dalek.specs.Lemmas.Field use inverse, is_over, over
+from native.Bool use eqb
+from native.List use get_or, replicate, set
+from std.Bool use Bool, not, true, ◌&&◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Whether u is the ladder's result.
+shown : (k x_1 u : ℕ) → Bool
+shown k x_1 u =
+    let s = passes k x_1 255 in
+    let x_2 = cswap_first s.swap s.x_2 s.x_3 in
+    let z_2 = cswap_first s.swap s.z_2 s.z_3 in
+    not (eqb (z_2 % p) 0) && eqb (u * z_2 % p) (x_2 % p)
+
+ladder-gives : (k x_1 u : ℕ) → u < p → shown k x_1 u ≡ true → ladder k x_1 ≡ u
+unfolding ladder shown mul over inverse
+ladder-gives k x_1 u small is =
+    let s = passes k x_1 255 in
+    is_over u (cswap_first s.swap s.x_2 s.x_3) (cswap_first s.swap s.z_2 s.z_3) small (grind only is) (grind only is)
+
+on_bytes : (k u : List ℕ) (n x_1 result : ℕ) → n ≡ decode_scalar k → x_1 ≡ decode_u_coordinate u % p → result < p
+    → shown n x_1 result ≡ true → x25519 k u ≡ encode_u_coordinate result
+unfolding x25519
+on_bytes k u n x_1 result is_n is_x small is =
+    ap (λ n. encode_u_coordinate (ladder n (decode_u_coordinate u % p))) (sym is_n)
+      ∙ ap (λ x. encode_u_coordinate (ladder n x)) (sym is_x) ∙ ap encode_u_coordinate (ladder-gives n x_1 result small is)
+
+-- ---- The first test vector of section 5.2
+
+abbrev pub first_scalar : List ℕ
+first_scalar =
+    [ 0xa5, 0x46, 0xe3, 0x6b, 0xf0, 0x52, 0x7c, 0x9d, 0x3b, 0x16, 0x15, 0x4b, 0x82, 0x46, 0x5e, 0xdd, 0x62, 0x14,
+      0x4c, 0x0a, 0xc1, 0xfc, 0x5a, 0x18, 0x50, 0x6a, 0x22, 0x44, 0xba, 0x44, 0x9a, 0xc4 ]
+
+abbrev pub first_u : List ℕ
+first_u =
+    [ 0xe6, 0xdb, 0x68, 0x67, 0x58, 0x30, 0x30, 0xdb, 0x35, 0x94, 0xc1, 0xa4, 0x24, 0xb1, 0x5f, 0x7c, 0x72, 0x66,
+      0x24, 0xec, 0x26, 0xb3, 0x35, 0x3b, 0x10, 0xa9, 0x03, 0xa6, 0xd0, 0xab, 0x1c, 0x4c ]
+
+abbrev pub first_result : List ℕ
+first_result =
+    [ 0xc3, 0xda, 0x55, 0x37, 0x9d, 0xe9, 0xc6, 0x90, 0x8e, 0x94, 0xea, 0x4d, 0xf2, 0x8d, 0x08, 0x4f, 0x32, 0xec,
+      0xcf, 0x03, 0x49, 0x1c, 0x71, 0xf7, 0x54, 0xb4, 0x07, 0x55, 0x77, 0xa2, 0x85, 0x52 ]
+
+pub first-is : x25519 first_scalar first_u ≡ first_result
+unfolding decode_scalar clamped decode_u_coordinate encode_u_coordinate shown passes pass add sub mul set get_or
+  replicate
+first-is =
+    on_bytes first_scalar first_u
+      31029842492115040904895560451863089656472772604678260265531221036453811406496
+      34426434033919594451155107781188821651316167215306631574996226621102155684838
+      37325765543539916631701301279660700968428932651319597985674090122993663859395
+      refl refl omega refl
+
+-- ---- The second test vector of section 5.2. The highest bit of its u-coordinate is 1
+
+abbrev pub second_scalar : List ℕ
+second_scalar =
+    [ 0x4b, 0x66, 0xe9, 0xd4, 0xd1, 0xb4, 0x67, 0x3c, 0x5a, 0xd2, 0x26, 0x91, 0x95, 0x7d, 0x6a, 0xf5, 0xc1, 0x1b,
+      0x64, 0x21, 0xe0, 0xea, 0x01, 0xd4, 0x2c, 0xa4, 0x16, 0x9e, 0x79, 0x18, 0xba, 0x0d ]
+
+abbrev pub second_u : List ℕ
+second_u =
+    [ 0xe5, 0x21, 0x0f, 0x12, 0x78, 0x68, 0x11, 0xd3, 0xf4, 0xb7, 0x95, 0x9d, 0x05, 0x38, 0xae, 0x2c, 0x31, 0xdb,
+      0xe7, 0x10, 0x6f, 0xc0, 0x3c, 0x3e, 0xfc, 0x4c, 0xd5, 0x49, 0xc7, 0x15, 0xa4, 0x93 ]
+
+abbrev pub second_result : List ℕ
+second_result =
+    [ 0x95, 0xcb, 0xde, 0x94, 0x76, 0xe8, 0x90, 0x7d, 0x7a, 0xad, 0xe4, 0x5c, 0xb4, 0xb8, 0x73, 0xf8, 0x8b, 0x59,
+      0x5a, 0x68, 0x79, 0x9f, 0xa1, 0x52, 0xe6, 0xf8, 0xf7, 0x64, 0x7a, 0xac, 0x79, 0x57 ]
+
+pub second-is : x25519 second_scalar second_u ≡ second_result
+unfolding decode_scalar clamped decode_u_coordinate encode_u_coordinate shown passes pass add sub mul set get_or
+  replicate
+second-is =
+    on_bytes second_scalar second_u
+      35156891815674817266734212754503633747128614016119564763269015315466259359304
+      8883857351183929894090759386610649319417338800022198945255395922347792736741
+      39566196721700740701373067725336211924689549479508623342842086701180565506965
+      refl refl omega refl
+
+-- ---- Section 6.1: Alice's public key
+
+abbrev pub alice : List ℕ
+alice =
+    [ 0x77, 0x07, 0x6d, 0x0a, 0x73, 0x18, 0xa5, 0x7d, 0x3c, 0x16, 0xc1, 0x72, 0x51, 0xb2, 0x66, 0x45, 0xdf, 0x4c,
+      0x2f, 0x87, 0xeb, 0xc0, 0x99, 0x2a, 0xb1, 0x77, 0xfb, 0xa5, 0x1d, 0xb9, 0x2c, 0x2a ]
+
+abbrev pub alice_key : List ℕ
+alice_key =
+    [ 0x85, 0x20, 0xf0, 0x09, 0x89, 0x30, 0xa7, 0x54, 0x74, 0x8b, 0x7d, 0xdc, 0xb4, 0x3e, 0xf7, 0x5a, 0x0d, 0xbf,
+      0x3a, 0x0d, 0x26, 0x38, 0x1a, 0xf4, 0xeb, 0xa4, 0xa9, 0x8e, 0xaa, 0x9b, 0x4e, 0x6a ]
+
+pub alice_public-is : public_key alice ≡ alice_key
+unfolding decode_scalar clamped decode_u_coordinate encode_u_coordinate shown passes pass add sub mul set get_or
+  replicate
+alice_public-is =
+    on_bytes alice basepoint
+      48024180843069071553745934684982006431825596986621126406018887516696408295280
+      9
+      48084050389777770101701157326923977117307187144965043058462938058489685090437
+      refl refl omega refl
+
+-- ---- Section 6.1: Bob's public key
+
+abbrev pub bob : List ℕ
+bob =
+    [ 0x5d, 0xab, 0x08, 0x7e, 0x62, 0x4a, 0x8a, 0x4b, 0x79, 0xe1, 0x7f, 0x8b, 0x83, 0x80, 0x0e, 0xe6, 0x6f, 0x3b,
+      0xb1, 0x29, 0x26, 0x18, 0xb6, 0xfd, 0x1c, 0x2f, 0x8b, 0x27, 0xff, 0x88, 0xe0, 0xeb ]
+
+abbrev pub bob_key : List ℕ
+bob_key =
+    [ 0xde, 0x9e, 0xdb, 0x7d, 0x7b, 0x7d, 0xc1, 0xb4, 0xd3, 0x5b, 0x61, 0xc2, 0xec, 0xe4, 0x35, 0x37, 0x3f, 0x83,
+      0x43, 0xc8, 0x5b, 0x78, 0x67, 0x4d, 0xad, 0xfc, 0x7e, 0x14, 0x6f, 0x88, 0x2b, 0x4f ]
+
+pub bob_public-is : public_key bob ≡ bob_key
+unfolding decode_scalar clamped decode_u_coordinate encode_u_coordinate shown passes pass add sub mul set get_or
+  replicate
+bob_public-is =
+    on_bytes bob basepoint
+      48794194057373861652369136623399865312182792178494469274796512275582446775128
+      9
+      35809631094079244041211258971985475468665640815735853089228998203411133079262
+      refl refl omega refl
+
+-- ---- Section 6.1: what Alice computes
+
+abbrev pub shared : List ℕ
+shared =
+    [ 0x4a, 0x5d, 0x9d, 0x5b, 0xa4, 0xce, 0x2d, 0xe1, 0x72, 0x8e, 0x3b, 0xf4, 0x80, 0x35, 0x0f, 0x25, 0xe0, 0x7e,
+      0x21, 0xc9, 0x47, 0xd1, 0x9e, 0x33, 0x76, 0xf0, 0x9b, 0x3c, 0x1e, 0x16, 0x17, 0x42 ]
+
+pub alice_shared-is : x25519 alice bob_key ≡ shared
+unfolding decode_scalar clamped decode_u_coordinate encode_u_coordinate shown passes pass add sub mul set get_or
+  replicate
+alice_shared-is =
+    on_bytes alice bob_key
+      48024180843069071553745934684982006431825596986621126406018887516696408295280
+      35809631094079244041211258971985475468665640815735853089228998203411133079262
+      29893438142586401087946310744922998080771935139441267052026283852717044358474
+      refl refl omega refl
+
+-- ---- Section 6.1: what Bob computes
+
+pub bob_shared-is : x25519 bob alice_key ≡ shared
+unfolding decode_scalar clamped decode_u_coordinate encode_u_coordinate shown passes pass add sub mul set get_or
+  replicate
+bob_shared-is =
+    on_bytes bob alice_key
+      48794194057373861652369136623399865312182792178494469274796512275582446775128
+      48084050389777770101701157326923977117307187144965043058462938058489685090437
+      29893438142586401087946310744922998080771935139441267052026283852717044358474
+      refl refl omega refl

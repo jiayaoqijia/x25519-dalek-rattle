@@ -1,0 +1,57 @@
+// Copyright 2026 The x25519-dalek-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A key exchange, with both sides in one program.
+
+#![targets("x86_64-linux")]
+
+use x25519_dalek::{PublicKey, StaticSecret};
+
+ghost { from Rattle.x25519_dalek.specs use public_key, x25519 };
+
+/// The shared secret of the holders of two secret keys. The two sides compute it apart, each from its own secret key
+/// and the other's public key. The `assert!` never fails: the two results are proved to be the same.
+#[total]
+pub fn exchange(alice: [u8; 32], bob: [u8; 32]) -> [u8; 32]
+    ensures { result ≡ x25519 alice (public_key bob) }
+{
+    let alice = StaticSecret::from(alice);
+    let bob = StaticSecret::from(bob);
+    let alice_public = PublicKey::from(&alice);
+    let bob_public = PublicKey::from(&bob);
+
+    let for_alice = alice.diffie_hellman(&bob_public).to_bytes();
+    let for_bob = bob.diffie_hellman(&alice_public).to_bytes();
+    assert!(for_alice == for_bob);
+    for_alice
+}
+
+/// Prints bytes as digits.
+#[unconfined]
+fn show(name: &str, bytes: &[u8]) {
+    print!("{}: ", name);
+    for byte in bytes {
+        print!("{:02x}", *byte);
+    }
+    println!();
+}
+
+#[unconfined]
+fn main() {
+    // The keys of RFC 7748, section 6.1. Everybody knows them, so they are no secrets.
+    let alice = [
+        0x77, 0x07, 0x6d, 0x0a, 0x73, 0x18, 0xa5, 0x7d, 0x3c, 0x16, 0xc1, 0x72, 0x51, 0xb2, 0x66, 0x45, 0xdf, 0x4c,
+        0x2f, 0x87, 0xeb, 0xc0, 0x99, 0x2a, 0xb1, 0x77, 0xfb, 0xa5, 0x1d, 0xb9, 0x2c, 0x2a,
+    ];
+    let bob = [
+        0x5d, 0xab, 0x08, 0x7e, 0x62, 0x4a, 0x8a, 0x4b, 0x79, 0xe1, 0x7f, 0x8b, 0x83, 0x80, 0x0e, 0xe6, 0x6f, 0x3b,
+        0xb1, 0x29, 0x26, 0x18, 0xb6, 0xfd, 0x1c, 0x2f, 0x8b, 0x27, 0xff, 0x88, 0xe0, 0xeb,
+    ];
+    show("Alice's public key", PublicKey::from(&StaticSecret::from(alice)).as_bytes());
+    show("Bob's public key", PublicKey::from(&StaticSecret::from(bob)).as_bytes());
+    show("their shared secret", &exchange(alice, bob));
+
+    // A public key of small order gives 32 zero bytes, whatever the secret key is.
+    let bad = StaticSecret::from(alice).diffie_hellman(&PublicKey::from([0; 32]));
+    println!("contributory with the public key 0: {}", bad.was_contributory());
+}

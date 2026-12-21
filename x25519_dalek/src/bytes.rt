@@ -1,0 +1,67 @@
+// Copyright 2026 The x25519-dalek-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Between bytes and words, the lowest first in both (`decodeLittleEndian` of RFC 7748, section 5).
+
+use std::marker::Model;
+
+ghost { from Rattle.x25519_dalek.specs use little_endian, of_little_endian };
+ghost { from Rattle.x25519_dalek.specs.Limbs use words };
+
+/// A number below 2^256, in four words.
+#[derive(Clone, Copy)]
+pub(crate) struct Number {
+    pub(crate) w0: u64,
+    pub(crate) w1: u64,
+    pub(crate) w2: u64,
+    pub(crate) w3: u64,
+}
+
+impl Model for Number {
+    ghost Value = { ℕ };
+    ghost Number = { λ w0 w1 w2 w3. words w0 w1 w2 w3 };
+}
+
+/// Eight bytes as a number.
+#[inline(always)]
+fn word(bytes: &[u8], at: usize) -> u64
+    requires { at + 8 ≤ length bytes.now }
+    ensures { result ≡ of_little_endian (take 8 (drop at bytes.now)) }
+{
+    u64::from_le_bytes(*bytes[at..at + 8].as_array().unwrap())
+}
+
+#[inline(always)]
+fn load_at(bytes: &[u8], at: usize) -> Number
+    requires { at + 32 ≤ length bytes.now }
+    ensures { result ≡ of_little_endian (take 32 (drop at bytes.now)) }
+{
+    Number { w0: word(bytes, at), w1: word(bytes, at + 8), w2: word(bytes, at + 16), w3: word(bytes, at + 24) }
+}
+
+pub(crate) fn load(bytes: &[u8; 32]) -> Number
+    ensures { result ≡ of_little_endian bytes.now }
+{
+    load_at(bytes, 0)
+}
+
+pub(crate) fn store(n: Number) -> [u8; 32]
+    ensures { result ≡ little_endian 32 n }
+{
+    let [a0, a1, a2, a3, a4, a5, a6, a7] = n.w0.to_le_bytes();
+    let [b0, b1, b2, b3, b4, b5, b6, b7] = n.w1.to_le_bytes();
+    let [c0, c1, c2, c3, c4, c5, c6, c7] = n.w2.to_le_bytes();
+    let [d0, d1, d2, d3, d4, d5, d6, d7] = n.w3.to_le_bytes();
+    [
+        a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7, c0, c1, c2, c3, c4, c5, c6, c7, d0, d1, d2, d3,
+        d4, d5, d6, d7,
+    ]
+}
+
+/// Whether all 32 bytes are 0. It looks at all of them in any case.
+pub(crate) fn all_zero(bytes: &[u8; 32]) -> bool
+    ensures { result ≡ specs.all_zero bytes.now }
+{
+    let n = load(bytes);
+    n.w0 | n.w1 | n.w2 | n.w3 == 0
+}

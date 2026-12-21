@@ -1,0 +1,24 @@
+// Copyright 2026 The x25519-dalek-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! X25519, the Diffie-Hellman function of RFC 7748, with the interface of the Rust crate `x25519-dalek`.
+//!
+//! `specs/Lib.antt` writes down the RFC's procedure: decoding, the Montgomery ladder, encoding. The contracts say that
+//! each function here gives exactly that, and `specs/Lemmas.antt` has what follows for callers.
+//!
+//! No proof covers how long anything takes, and nothing is wiped from memory. Don't use this with keys that matter.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod bytes;
+mod field;
+mod keys;
+mod ladder;
+
+pub use keys::{EphemeralSecret, PublicKey, ReusableSecret, SharedSecret, StaticSecret};
+pub use ladder::x25519;
+
+/// The u-coordinate of the base point, which is 9, for use with `x25519`.
+pub const X25519_BASEPOINT_BYTES: [u8; 32] =
+    [9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];

@@ -1,0 +1,15 @@
+{
+  "name": "x25519-dalek-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use x25519-dalek-rattle, the proved X25519 key exchange for Rattle: secret keys, public keys and shared secrets as RFC 7748 defines them, and a proof that both sides agree. For research only, and not for real keys.",
+  "plugins": [
+    {
+      "name": "x25519-dalek-rattle",
+      "source": "./",
+      "description": "Use x25519-dalek-rattle, the proved X25519 key exchange for Rattle: secret keys, public keys and shared secrets as RFC 7748 defines them, and a proof that both sides agree. For research only, and not for real keys."
+    }
+  ]
+}

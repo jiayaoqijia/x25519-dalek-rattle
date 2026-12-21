@@ -1,0 +1,26 @@
+-- Copyright 2026 The x25519-dalek-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What follows from the definitions. The files in the folder `Lemmas` have the proofs. These are the laws for callers:
+--
+-- - `Agreement.agreement`: both sides of a key exchange get the same shared secret, for all secret keys.
+-- - `Agreement.commutes`: the same for any u-coordinate that belongs to a point of the curve, in place of 9.
+-- - `Agreement.public_key-is` and `x25519-point`: a public key is the u-coordinate of a multiple of the base point, and
+--   X25519 of a point's u-coordinate is that of a multiple of the point.
+-- - `Ladder.ladder-is`: the same for the ladder alone, on numbers.
+-- - `Bytes.decode_scalar-is` and `decode_u_coordinate-is`: what the two decodings are as numbers.
+-- - `Bytes.not-contributory`: `was_contributory` is false for 32 zero bytes, and only for those.
+-- - `Curve.join-associative` and others beside it: the points of the curve are a group.
+--
+-- The curve is edwards25519, and `Ladder.u_of` is the RFC's map from it to u-coordinates (section 4.1). About half of
+-- all numbers belong to no point of it, but to the curve's twist. For those, the definition is all that is known here.
+
+pub mod Agreement
+pub mod Bytes
+pub mod Curve
+pub mod Field
+pub mod Ladder
+pub mod Multiples
+pub mod Power
+pub mod Prime
+pub mod Ring

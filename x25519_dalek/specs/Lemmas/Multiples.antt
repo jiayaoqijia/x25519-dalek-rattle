@@ -1,0 +1,70 @@
+-- Copyright 2026 The x25519-dalek-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Multiples of a point, and the definition's sums and products as numbers modulo p.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌
+from Rattle.x25519_dalek.specs use add, mul, p, sub
+from Rattle.x25519_dalek.specs.Lemmas.Curve use
+    Fine, Spot, join, join-associative, join-commutative, join-fine, join-zero, zero-fine, zero_spot
+from Rattle.x25519_dalek.specs.Lemmas.Field use Same, added, is_mod, is_sub, minus, multiplied
+from native.Nat use mod-lt
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Multiples
+
+unfoldable pub mult : ℕ → Spot → Spot
+mult zero b = zero_spot
+mult (suc n) b = join b (mult n b)
+
+pub mult-fine : (n : ℕ) (b : Spot) → Fine b → Fine (mult n b)
+unfolding mult
+mult-fine zero b fine = zero-fine
+mult-fine (suc n) b fine = join-fine b (mult n b) fine (mult-fine n b fine)
+
+pub mult-add : (m n : ℕ) (b : Spot) → Fine b → mult (m + n) b ≡ join (mult m b) (mult n b)
+unfolding mult
+mult-add zero n b fine = ap (λ k. mult k b) {y = n} omega ∙ sym (join-zero (mult n b) (mult-fine n b fine))
+mult-add (suc m) n b fine =
+    ap (λ k. mult k b) {y = suc (m + n)} omega ∙ ap (join b) (mult-add m n b fine)
+      ∙ sym (join-associative b (mult m b) (mult n b) fine (mult-fine m b fine) (mult-fine n b fine))
+
+pub mult-one : (b : Spot) → Fine b → mult 1 b ≡ b
+unfolding mult
+mult-one b fine = join-commutative b zero_spot ∙ join-zero b fine
+
+pub mult-zero_spot : (n : ℕ) → mult n zero_spot ≡ zero_spot
+unfolding mult
+mult-zero_spot zero = refl
+mult-zero_spot (suc n) = join-zero (mult n zero_spot) (mult-fine n zero_spot zero-fine) ∙ mult-zero_spot n
+
+pub mult-mult : (m n : ℕ) (b : Spot) → Fine b → mult m (mult n b) ≡ mult (m * n) b
+unfolding mult
+mult-mult zero n b fine = ap (λ k. mult k b) {x = 0} {y = 0 * n} omega
+mult-mult (suc m) n b fine =
+    ap (join (mult n b)) (mult-mult m n b fine) ∙ sym (mult-add n (m * n) b fine)
+      ∙ ap (λ k. mult k b) {y = suc m * n} omega
+
+-- ---- Sums and products
+
+pub is_add : (a b : ℕ) → Same (add a b) (a + b)
+unfolding add
+is_add a b = is_mod (a + b)
+
+pub add-small : (a b : ℕ) → add a b < p
+unfolding add
+add-small a b = mod-lt _ omega
+
+pub is_mul : (a b : ℕ) → Same (mul a b) (a * b)
+unfolding mul
+is_mul a b = is_mod (a * b)
+
+-- The same for numbers that are known only modulo p.
+pub adds : (a b c e : ℕ) → Same a b → Same c e → Same (add a c) (b + e)
+adds a b c e one other = is_add a c ∙ added a b c e one other
+
+pub subs : (a b c e : ℕ) → Same a b → Same c e → Same (sub a c) (b + minus e)
+subs a b c e one other = is_sub a c ∙ added a b _ _ one (multiplied (p - 1) (p - 1) c e refl other)
+
+pub muls : (a b c e : ℕ) → Same a b → Same c e → Same (mul a c) (b * e)
+muls a b c e one other = is_mul a c ∙ multiplied a b c e one other

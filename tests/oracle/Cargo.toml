@@ -1,0 +1,11 @@
+# Writes what the Rust crate does with many keys.
+[package]
+name = "oracle"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+x25519-dalek = { version = "=3.0.0", features = ["reusable_secrets", "static_secrets"] }
+wycheproof = { version = "=0.6.0", default-features = false, features = ["xdh"] }

@@ -1,0 +1,152 @@
+-- Copyright 2026 The x25519-dalek-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- X25519 as RFC 7748 defines it in section 5, and what the types of the Rust crate `x25519-dalek` add to it.
+--
+-- The RFC gives X25519 as a procedure: decode the scalar and the u-coordinate, run the Montgomery ladder, encode the
+-- result. That procedure is the definition here, line by line, and each part names its place in the RFC. That the
+-- ladder gives multiples of a point is a theorem about the procedure: see `Lemmas.antt`.
+--
+-- Keys and secrets are lists of bytes, and all numbers are natural numbers.
+
+pub mod Examples
+pub mod Lemmas
+pub mod Limbs
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+pub from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.core.specs.Traits.Cmp use text_eq
+from native.Bool use eqb
+from native.List use get_or, replicate, set
+from std.Bool use Bool, cond, not
+from std.List use List, [], ◌∷◌
+
+-- ---- The field: numbers modulo p (section 4.1)
+
+abbrev pub p : ℕ
+p = 2 ^ 255 - 19
+
+unfoldable pub add : ℕ → ℕ → ℕ
+add a b = (a + b) % p
+
+-- Subtraction on natural numbers stops at 0, so p is added first.
+unfoldable pub sub : ℕ → ℕ → ℕ
+sub a b = (a + (p - b % p)) % p
+
+unfoldable pub mul : ℕ → ℕ → ℕ
+mul a b = a * b % p
+
+unfoldable pub power : ℕ → ℕ → ℕ
+power a n = a ^ n % p
+
+-- ---- Bytes and numbers (section 5)
+--
+-- `decodeLittleEndian` is `of_little_endian`: the first byte counts 1, the next 256, and so on.
+
+-- `decodeUCoordinate` for 255 bits: the highest bit of the last byte is cleared. The number may be p or more.
+unfoldable pub decode_u_coordinate : List ℕ → ℕ
+decode_u_coordinate u = of_little_endian (set u 31 (bit_and (get_or u 31 0) 127))
+
+-- `decodeScalar25519`, with the RFC's three lines:
+--     k_list[0] &= 248
+--     k_list[31] &= 127
+--     k_list[31] |= 64
+unfoldable pub clamped : List ℕ → List ℕ
+clamped k =
+    let first = set k 0 (bit_and (get_or k 0 0) 248) in
+    let second = set first 31 (bit_and (get_or first 31 0) 127) in
+    set second 31 (bit_or (get_or second 31 0) 64)
+
+unfoldable pub decode_scalar : List ℕ → ℕ
+decode_scalar k = of_little_endian (clamped k)
+
+-- `encodeUCoordinate`: the number modulo p, as 32 bytes.
+unfoldable pub encode_u_coordinate : ℕ → List ℕ
+encode_u_coordinate u = little_endian 32 (u % p)
+
+-- ---- The ladder (section 5, the pseudocode after "The scalar multiplication is performed as follows")
+
+abbrev pub a24 : ℕ
+a24 = 121665
+
+-- The variables that the loop changes.
+pub record Ladder : Type 0 where
+  pub x_2 : ℕ
+  pub z_2 : ℕ
+  pub x_3 : ℕ
+  pub z_3 : ℕ
+  pub swap : ℕ
+
+-- `cswap(swap, a, b)` is (b, a) if swap is 1, and (a, b) if it is 0. These are its two halves.
+abbrev pub cswap_first : (swap a b : ℕ) → ℕ
+cswap_first swap a b = cond (eqb swap 1) b a
+
+abbrev pub cswap_second : (swap a b : ℕ) → ℕ
+cswap_second swap a b = cond (eqb swap 1) a b
+
+-- One pass of the loop, where k_t is the scalar's bit for this pass.
+unfoldable pub pass : (x_1 k_t : ℕ) → Ladder → Ladder
+pass x_1 k_t s =
+    let swap = bit_xor s.swap k_t in
+    let x_2 = cswap_first swap s.x_2 s.x_3 in
+    let x_3 = cswap_second swap s.x_2 s.x_3 in
+    let z_2 = cswap_first swap s.z_2 s.z_3 in
+    let z_3 = cswap_second swap s.z_2 s.z_3 in
+    let A = add x_2 z_2 in
+    let AA = mul A A in
+    let B = sub x_2 z_2 in
+    let BB = mul B B in
+    let E = sub AA BB in
+    let C = add x_3 z_3 in
+    let D = sub x_3 z_3 in
+    let DA = mul D A in
+    let CB = mul C B in
+    record {
+      x_3 = mul (add DA CB) (add DA CB);
+      z_3 = mul x_1 (mul (sub DA CB) (sub DA CB));
+      x_2 = mul AA BB;
+      z_2 = mul E (add AA (mul a24 E));
+      swap = k_t;
+    }
+
+-- The variables after the first n passes. The loop goes from t = 254 down to 0, so pass number n, counting from 0, is
+-- for t = 254 - n, and k_t is (k >> t) & 1.
+unfoldable pub passes : (k x_1 n : ℕ) → Ladder
+passes k x_1 zero = record { x_2 = 1; z_2 = 0; x_3 = x_1; z_3 = 1; swap = 0 }
+passes k x_1 (suc n) = pass x_1 (k / 2 ^ (254 - n) % 2) (passes k x_1 n)
+
+-- All 255 passes, the last swap, and x_2 * (z_2 ^ (p - 2)).
+unfoldable pub ladder : (k x_1 : ℕ) → ℕ
+ladder k x_1 =
+    let s = passes k x_1 255 in
+    let x_2 = cswap_first s.swap s.x_2 s.x_3 in
+    let z_2 = cswap_first s.swap s.z_2 s.z_3 in
+    mul x_2 (power z_2 (p - 2))
+
+-- X25519(k, u) on 32 bytes each. A u-coordinate that is p or more counts as the number modulo p: section 5 says
+-- that implementations must accept such values and process them as if they had been reduced.
+unfoldable pub x25519 : (k u : List ℕ) → List ℕ
+x25519 k u = encode_u_coordinate (ladder (decode_scalar k) (decode_u_coordinate u % p))
+
+-- The u-coordinate of the base point is 9 (section 4.1). These are `X25519_BASEPOINT_BYTES` of the crate.
+abbrev pub basepoint : List ℕ
+basepoint = 9 ∷ replicate 31 0
+
+-- The public key of a secret key (section 6.1).
+abbrev pub public_key : List ℕ → List ℕ
+public_key secret = x25519 secret basepoint
+
+-- ---- What the crate adds
+
+-- Whether these are 32 bytes that are all 0. Section 6.1 lets a protocol check the shared secret for this.
+abbrev pub all_zero : List ℕ → Bool
+all_zero bytes = text_eq bytes (replicate 32 0)
+
+-- `was_contributory` of a shared secret.
+abbrev pub was_contributory : List ℕ → Bool
+was_contributory shared = not (all_zero shared)
+
+-- Two public keys are equal in the crate if their u-coordinates are the same number modulo p. So there are keys
+-- with other bytes that are equal: those of u and of u + p, and those that differ in the highest bit only.
+abbrev pub same_key : List ℕ → List ℕ → Bool
+same_key a b = eqb (decode_u_coordinate a % p) (decode_u_coordinate b % p)

@@ -1,0 +1,38 @@
+-- Copyright 2026 The x25519-dalek-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The laws of `==` on public keys: it compares one number for each key.
+
+mod impl_proofs {𝓁} where
+
+use Rattle.core.specs.Traits.Cmp as cmp
+from Prim.Native.Nat use ℕ
+from Rattle.x25519_dalek.specs use same_key
+from native.Bool use eqb
+from std.Bool use true
+from std.Path use ◌≡◌
+
+same : (a b : ℕ) → eqb a b ≡ eqb b a
+same a b = grind
+
+through : (a b c : ℕ) → eqb a b ≡ true → eqb b c ≡ true → eqb a c ≡ true
+through a b c one other = grind only (one, other)
+
+itself : (a : ℕ) → eqb a a ≡ true
+itself a = grind
+
+moved : (a b c : ℕ) → eqb a b ≡ true → eqb a c ≡ eqb b c
+moved a b c one = grind only one
+
+pub keys-impl-PartialEq-for-PublicKey-laws : cmp.IsPartialEquivalence same_key
+keys-impl-PartialEq-for-PublicKey-laws = record {
+  symm = λ x y. same _ _;
+  trans = λ x y z. through _ _ _;
+}
+
+pub keys-impl-Eq-for-PublicKey-laws : cmp.IsEquivalence same_key
+keys-impl-Eq-for-PublicKey-laws = record {
+  refl = λ x. itself _;
+  symm = λ x y. same _ _;
+  congr = λ x y z. moved _ _ _;
+}

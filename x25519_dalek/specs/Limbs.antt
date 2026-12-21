@@ -1,0 +1,23 @@
+-- Copyright 2026 The x25519-dalek-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the machine words of this library stand for. Only contracts of private functions mention it.
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌<◌, ◌^◌
+
+-- Five limbs of 51 bits.
+abbrev pub limbs : (l0 l1 l2 l3 l4 : ℕ) → ℕ
+limbs l0 l1 l2 l3 l4 = l0 + l1 * 2 ^ 51 + l2 * 2 ^ 102 + l3 * 2 ^ 153 + l4 * 2 ^ 204
+
+-- A product leaves its limbs below this, and a few of those can be added up before the next product.
+abbrev pub Tight : (l0 l1 l2 l3 l4 : ℕ) → Type 0
+Tight l0 l1 l2 l3 l4 =
+    (l0 < 2 ^ 51 + 2 ^ 13) × (l1 < 2 ^ 51 + 2 ^ 13) × (l2 < 2 ^ 51 + 2 ^ 13) × (l3 < 2 ^ 51 + 2 ^ 13)
+    × (l4 < 2 ^ 51 + 2 ^ 13)
+
+abbrev pub Loose : (l0 l1 l2 l3 l4 : ℕ) → Type 0
+Loose l0 l1 l2 l3 l4 = (l0 < 2 ^ 54) × (l1 < 2 ^ 54) × (l2 < 2 ^ 54) × (l3 < 2 ^ 54) × (l4 < 2 ^ 54)
+
+-- Four words of 64 bits.
+abbrev pub words : (w0 w1 w2 w3 : ℕ) → ℕ
+words w0 w1 w2 w3 = w0 + w1 * 2 ^ 64 + w2 * 2 ^ 128 + w3 * 2 ^ 192

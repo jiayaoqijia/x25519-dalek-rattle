@@ -1,0 +1,237 @@
+// Copyright 2026 The x25519-dalek-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Public keys, the three kinds of secret keys, and shared secrets. A contract sees the bytes of each.
+//!
+//! The Rust crate makes secret keys from a random number generator. Rattle's library has no such trait, so the
+//! constructors here take the 32 random bytes instead: bring them from the operating system's generator.
+//!
+//! Nothing here is wiped from memory when it is dropped.
+
+use std::marker::Model;
+
+use crate::bytes::{all_zero, load};
+use crate::field::{equal, from_number};
+use crate::ladder::x25519;
+
+/// A public key: the 32 bytes of a u-coordinate. Any 32 bytes are one, and they are kept as they are.
+#[derive(Clone, Copy)]
+pub struct PublicKey {
+    bytes: [u8; 32],
+}
+
+impl Model for PublicKey {
+    ghost Value = { List ℕ };
+    ghost PublicKey = { λ bytes. bytes };
+}
+
+impl PublicKey {
+    pub fn to_bytes(&self) -> [u8; 32]
+        ensures { result ≡ self.now }
+    {
+        self.bytes
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32]
+        ensures { result.now ≡ self.now }
+    {
+        &self.bytes
+    }
+}
+
+impl From<[u8; 32]> for PublicKey {
+    ghost from_gives = { λ bytes result. result ≡ bytes };
+
+    fn from(bytes: [u8; 32]) -> PublicKey {
+        PublicKey { bytes }
+    }
+}
+
+impl AsRef<[u8]> for PublicKey {
+    ghost as_ref_gives = { λ it bytes. bytes ≡ it };
+
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl PartialEq for PublicKey {
+    ghost eq = { specs.same_key };
+
+    /// Whether the two keys have the same u-coordinate modulo p. This branches on the keys, which are public.
+    fn eq(&self, other: &PublicKey) -> bool {
+        equal(from_number(load(&self.bytes)), from_number(load(&other.bytes)))
+    }
+}
+
+impl Eq for PublicKey {}
+
+/// A secret key that can be used for one shared secret only: `diffie_hellman` takes it.
+#[derive(Drop)]
+pub struct EphemeralSecret {
+    bytes: [u8; 32],
+}
+
+impl Model for EphemeralSecret {
+    ghost Value = { List ℕ };
+    ghost EphemeralSecret = { λ bytes. bytes };
+}
+
+impl EphemeralSecret {
+    /// The secret key of these bytes, which have to be random and secret. It stands for `random_from_rng` of the
+    /// Rust crate. The bytes are kept as they are, and clamped when they are used.
+    pub fn from_random_bytes(bytes: [u8; 32]) -> EphemeralSecret
+        ensures { result ≡ bytes }
+    {
+        EphemeralSecret { bytes }
+    }
+
+    /// The shared secret with the holder of `their_public`.
+    pub fn diffie_hellman(self, their_public: &PublicKey) -> SharedSecret
+        ensures { result ≡ specs.x25519 self their_public.now }
+    {
+        SharedSecret { bytes: x25519(self.bytes, their_public.bytes) }
+    }
+}
+
+impl From<&EphemeralSecret> for PublicKey {
+    ghost from_gives = { λ secret result. result ≡ specs.public_key secret.now };
+
+    fn from(secret: &EphemeralSecret) -> PublicKey {
+        PublicKey { bytes: x25519(secret.bytes, crate::X25519_BASEPOINT_BYTES) }
+    }
+}
+
+/// A secret key that can be used more than once, and that has no way out as bytes.
+#[derive(Clone, Drop)]
+pub struct ReusableSecret {
+    bytes: [u8; 32],
+}
+
+impl Model for ReusableSecret {
+    ghost Value = { List ℕ };
+    ghost ReusableSecret = { λ bytes. bytes };
+}
+
+impl ReusableSecret {
+    /// The secret key of these bytes, which have to be random and secret. It stands for `random_from_rng` of the
+    /// Rust crate.
+    pub fn from_random_bytes(bytes: [u8; 32]) -> ReusableSecret
+        ensures { result ≡ bytes }
+    {
+        ReusableSecret { bytes }
+    }
+
+    /// The shared secret with the holder of `their_public`.
+    pub fn diffie_hellman(&self, their_public: &PublicKey) -> SharedSecret
+        ensures { result ≡ specs.x25519 self.now their_public.now }
+    {
+        SharedSecret { bytes: x25519(self.bytes, their_public.bytes) }
+    }
+}
+
+impl From<&ReusableSecret> for PublicKey {
+    ghost from_gives = { λ secret result. result ≡ specs.public_key secret.now };
+
+    fn from(secret: &ReusableSecret) -> PublicKey {
+        PublicKey { bytes: x25519(secret.bytes, crate::X25519_BASEPOINT_BYTES) }
+    }
+}
+
+/// A secret key that can be used more than once, and saved and loaded as bytes.
+#[derive(Clone, Drop)]
+pub struct StaticSecret {
+    bytes: [u8; 32],
+}
+
+impl Model for StaticSecret {
+    ghost Value = { List ℕ };
+    ghost StaticSecret = { λ bytes. bytes };
+}
+
+impl StaticSecret {
+    /// The shared secret with the holder of `their_public`.
+    pub fn diffie_hellman(&self, their_public: &PublicKey) -> SharedSecret
+        ensures { result ≡ specs.x25519 self.now their_public.now }
+    {
+        SharedSecret { bytes: x25519(self.bytes, their_public.bytes) }
+    }
+
+    pub fn to_bytes(&self) -> [u8; 32]
+        ensures { result ≡ self.now }
+    {
+        self.bytes
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32]
+        ensures { result.now ≡ self.now }
+    {
+        &self.bytes
+    }
+}
+
+impl From<[u8; 32]> for StaticSecret {
+    ghost from_gives = { λ bytes result. result ≡ bytes };
+
+    /// The secret key of these bytes. They are kept as they are, and clamped when they are used.
+    fn from(bytes: [u8; 32]) -> StaticSecret {
+        StaticSecret { bytes }
+    }
+}
+
+impl From<&StaticSecret> for PublicKey {
+    ghost from_gives = { λ secret result. result ≡ specs.public_key secret.now };
+
+    fn from(secret: &StaticSecret) -> PublicKey {
+        PublicKey { bytes: x25519(secret.bytes, crate::X25519_BASEPOINT_BYTES) }
+    }
+}
+
+impl AsRef<[u8]> for StaticSecret {
+    ghost as_ref_gives = { λ it bytes. bytes ≡ it };
+
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+/// What both sides of a key exchange compute: the 32 bytes of X25519.
+#[derive(Drop)]
+pub struct SharedSecret {
+    bytes: [u8; 32],
+}
+
+impl Model for SharedSecret {
+    ghost Value = { List ℕ };
+    ghost SharedSecret = { λ bytes. bytes };
+}
+
+impl SharedSecret {
+    pub fn to_bytes(&self) -> [u8; 32]
+        ensures { result ≡ self.now }
+    {
+        self.bytes
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32]
+        ensures { result.now ≡ self.now }
+    {
+        &self.bytes
+    }
+
+    /// `false` exactly if the shared secret is 32 zero bytes. That happens when the other side's public key is one of
+    /// a few points of small order, and then the secret doesn't depend on this side's key.
+    pub fn was_contributory(&self) -> bool
+        ensures { result ≡ specs.was_contributory self.now }
+    {
+        !all_zero(&self.bytes)
+    }
+}
+
+impl AsRef<[u8]> for SharedSecret {
+    ghost as_ref_gives = { λ it bytes. bytes ≡ it };
+
+    fn as_ref(&self) -> &[u8] {
+        &self.bytes
+    }
+}

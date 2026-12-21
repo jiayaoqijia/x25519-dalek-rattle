@@ -1,0 +1,559 @@
+-- Copyright 2026 The x25519-dalek-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The RFC's ladder gives multiples of a point: `ladder-is`.
+--
+-- The points are those of edwards25519, and `u_of` is the RFC's map from them to u-coordinates, (1 + y) / (1 - y)
+-- (section 4.1). So this says nothing of a u-coordinate that belongs to no such point.
+--
+-- (X : Z) stands for the point a if X - Z = y (X + Z), where X + Z is not 0. That is u = X / Z, but it also holds for
+-- the neutral point, whose Z is 0.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.x25519_dalek.specs use
+    Ladder, a24, add, cswap_first, cswap_second, ladder, mul, p, pass, passes, power, sub
+from Rattle.x25519_dalek.specs.Lemmas.Curve use
+    Fine, Spot, cross, join, join-associative, join-commutative, join-opposite, join-y, join-zero, left_of, opposite,
+    opposite-fine, right_of, under, zero_spot
+from Rattle.x25519_dalek.specs.Lemmas.Field use
+    Same, Zero, added, borrow, by_ring, cancel, change, d, inverse, is_mod, is_over, is_sub, minus, multiplied, over,
+    over-small, over-times, product-ne, product_zero, var, zero_power
+from Rattle.x25519_dalek.specs.Lemmas.Multiples use adds, is_add, is_mul, mult, mult-add, mult-fine, muls, subs
+from Rattle.x25519_dalek.specs.Lemmas.Power use pow-mod
+from native.Nat use div-div-eq-div-mul, pow-suc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The u-coordinate of a point. For the neutral point, y is 1 and this is 0, as the inverse of 0 is 0.
+unfoldable pub u_of : Spot → ℕ
+u_of a = over (1 + a.y) (1 + minus a.y)
+
+pub record Stands (X Z : ℕ) (a : Spot) : Type 0 where
+  pub there : ¬ Zero (X + Z)
+  pub is : Same (X + minus Z) (a.y * (X + Z))
+
+-- ---- Zero
+
+times_zero : (a b : ℕ) → Zero b → Zero (a * b)
+times_zero a b none = multiplied a a b 0 refl none ∙ ap (λ x. x % p) {y = 0} omega
+
+zero_times : (a b : ℕ) → Zero a → Zero (a * b)
+zero_times a b none = multiplied a 0 b b none refl ∙ ap (λ x. x % p) {y = 0} omega
+
+both_zero : (X Z : ℕ) → Zero (X + Z) → Zero (X + minus Z) → Zero X × Zero Z
+both_zero X Z sum difference =
+    let twice : Same (2 * X) (X + Z + (X + minus Z)) = by_ring (reify var) refl in
+    let first : Zero X =
+        elim (product_zero 2 X (twice ∙ added _ 0 _ 0 sum difference)) [
+          | inl two ↦ absurd (omega only two)
+          | inr is ↦ is
+        ] in
+    (first, omega only (first, sum))
+
+over-zero : (a b : ℕ) → Zero b → over a b ≡ 0
+unfolding over inverse power
+over-zero a b none =
+    times_zero a _
+      (is_mod (b ^ (p - 2)) ∙ sym (pow-mod p b (p - 2)) ∙ ap (λ x. x ^ (p - 2) % p) none ∙ zero_power (p - 2) omega)
+
+zero-over : (a b : ℕ) → Zero a → over a b ≡ 0
+unfolding over
+zero-over a b none = zero_times a (inverse b) none
+
+-- ---- From the ladder's formulas to a point
+
+-- A point's y is N / D, and (X : Z) is (D + N : D - N).
+settle : (X Z N D y : ℕ) → ¬ Zero D → Same (y * D) N → Same (X * (D + minus N)) (Z * (D + N))
+    → Same (X + minus Z) (y * (X + Z))
+settle X Z N D y there is same =
+    let turned : Same ((X + minus Z) * D) (N * (X + Z)) =
+        borrow _ _ _ _ same (by_ring (reify var) refl) in
+    let back : Same (y * D * (X + Z)) (y * (X + Z) * D) = by_ring (reify var) refl in
+    cancel _ _ D there (turned ∙ multiplied _ _ _ _ (sym is) refl ∙ back)
+
+-- ---- Two times a point
+
+abbrev double_x : (X Z : ℕ) → ℕ
+double_x X Z = mul (mul (add X Z) (add X Z)) (mul (sub X Z) (sub X Z))
+
+abbrev double_e : (X Z : ℕ) → ℕ
+double_e X Z = sub (mul (add X Z) (add X Z)) (mul (sub X Z) (sub X Z))
+
+abbrev double_z : (X Z : ℕ) → ℕ
+double_z X Z = mul (double_e X Z) (add (mul (add X Z) (add X Z)) (mul a24 (double_e X Z)))
+
+abbrev w_of : (s : ℕ) → ℕ
+w_of s = (1 + minus s) * (1 + a24 * (1 + minus s))
+
+doubled : (x y q : ℕ) → Same (left_of y) (right_of d x y)
+    → let D = 1 + minus (d * x * x * y * y) in
+      let N = y * y + x * x in
+      Same (y * y * q * (D + minus N)) (w_of (y * y) * q * (D + N))
+doubled x y q on =
+    borrow _ _ _ _
+      (change _ _ (q * (y * y + minus (w_of (y * y)) + 243332 * (1 + minus (y * y)))) 0 on)
+      (by_ring (reify var) refl)
+
+double-stands : (X Z : ℕ) (a : Spot) → Fine a → Stands X Z a → Stands (double_x X Z) (double_z X Z) (join a a)
+double-stands X Z a fine first =
+    let y = a.y in
+    let s = y * y in
+    let A = X + Z in
+    let q = A * A * (A * A) in
+    let D = 1 + minus (cross a a) in
+    let N = y * y + a.x * a.x in
+    let sum : Same (add X Z) A = is_add X Z in
+    let difference : Same (sub X Z) (y * A) = is_sub X Z ∙ first.is in
+    let aa : Same (mul (add X Z) (add X Z)) (A * A) = muls _ _ _ _ sum sum in
+    let bb : Same (mul (sub X Z) (sub X Z)) (y * A * (y * A)) = muls _ _ _ _ difference difference in
+    let e = subs _ _ _ _ aa bb in
+    let is_x : Same (double_x X Z) (s * q) = muls _ _ _ _ aa bb ∙ by_ring (reify var) refl in
+    let is_z : Same (double_z X Z) (w_of s * q) =
+        muls _ _ _ _ e (adds _ _ _ _ aa (muls a24 a24 _ _ refl e)) ∙ by_ring (reify var) refl in
+    let cross_equal : Same (double_x X Z * (D + minus N)) (double_z X Z * (D + N)) =
+        multiplied _ _ _ _ is_x refl ∙ doubled a.x y q fine.on ∙ multiplied _ _ _ _ (sym is_z) refl in
+    let is = settle (double_x X Z) (double_z X Z) N D (join a a).y (under a a fine fine).1 (join-y a a fine fine)
+        cross_equal in
+    let q_there = product-ne _ _ (product-ne A A first.there first.there) (product-ne A A first.there first.there) in
+    record {
+      there = λ none.
+        let nothing = both_zero _ _ none (is ∙ times_zero _ _ none) in
+        let s_zero : Zero s =
+            elim (product_zero s q (sym is_x ∙ nothing.0)) [ inl it ↦ it | inr wrong ↦ absurd (q_there wrong) ] in
+        let one : Same (1 + minus s) 1 = omega only s_zero in
+        let rest : Same (w_of s) (1 * (1 + a24 * 1)) =
+            multiplied (1 + minus s) 1 (1 + a24 * (1 + minus s)) (1 + a24 * 1) one
+              (added 1 1 (a24 * (1 + minus s)) (a24 * 1) refl (multiplied a24 a24 (1 + minus s) 1 refl one)) in
+        elim (product_zero (w_of s) q (sym is_z ∙ nothing.1)) [
+          | inl it ↦ absurd (omega only (sym rest ∙ it))
+          | inr wrong ↦ q_there wrong
+        ];
+      is = is;
+    }
+
+-- ---- The sum of two points whose difference is known
+
+abbrev next_da : (X2 Z2 X3 Z3 : ℕ) → ℕ
+next_da X2 Z2 X3 Z3 = mul (sub X3 Z3) (add X2 Z2)
+
+abbrev next_cb : (X2 Z2 X3 Z3 : ℕ) → ℕ
+next_cb X2 Z2 X3 Z3 = mul (add X3 Z3) (sub X2 Z2)
+
+abbrev next_x : (X2 Z2 X3 Z3 : ℕ) → ℕ
+next_x X2 Z2 X3 Z3 =
+    mul (add (next_da X2 Z2 X3 Z3) (next_cb X2 Z2 X3 Z3)) (add (next_da X2 Z2 X3 Z3) (next_cb X2 Z2 X3 Z3))
+
+abbrev next_z : (x_1 X2 Z2 X3 Z3 : ℕ) → ℕ
+next_z x_1 X2 Z2 X3 Z3 =
+    mul x_1
+      (mul (sub (next_da X2 Z2 X3 Z3) (next_cb X2 Z2 X3 Z3)) (sub (next_da X2 Z2 X3 Z3) (next_cb X2 Z2 X3 Z3)))
+
+-- y1 is the y of a - b, or of b - a, which is the same.
+abbrev Apart : (y1 : ℕ) (a b : Spot) → Type 0
+Apart y1 a b = Same (y1 * (1 + cross a b)) (a.y * b.y + minus (a.x * b.x))
+
+crossed : (xa ya xb yb : ℕ) → Same (left_of ya) (right_of d xa ya) → Same (left_of yb) (right_of d xb yb)
+    → let c = d * xa * xb * ya * yb in
+      let N = ya * yb + xa * xb in
+      let M = ya * yb + minus (xa * xb) in
+      Same ((ya + yb) * (ya + yb) * ((1 + minus c + minus N) * (1 + c + minus M)))
+        ((ya + minus yb) * (ya + minus yb) * ((1 + minus c + N) * (1 + c + M)))
+crossed xa ya xb yb one other =
+    borrow _ _ _ _
+      (added _ _ _ _
+        (change _ _ (4 * ya * yb * (xb * xb * (1 + d * yb * yb))) 0 one)
+        (change _ _ (4 * ya * yb * (ya * ya + minus 1)) 0 other))
+      (by_ring (reify var) refl)
+
+next-stands : (x_1 y1 X2 Z2 X3 Z3 : ℕ) (a b : Spot) → Fine a → Fine b
+    → ¬ Zero x_1 → ¬ Zero (1 + minus y1) → Same (x_1 * (1 + minus y1)) (1 + y1) → Apart y1 a b
+    → Stands X3 Z3 a → Stands X2 Z2 b → Stands (next_x X2 Z2 X3 Z3) (next_z x_1 X2 Z2 X3 Z3) (join a b)
+next-stands x_1 y1 X2 Z2 X3 Z3 a b one other x_there g_there is_u apart first second =
+    let m = (X2 + Z2) * (X3 + Z3) in
+    let S = a.y + b.y in
+    let T = a.y + minus b.y in
+    let c = cross a b in
+    let g = 1 + minus y1 in
+    let N = a.y * b.y + a.x * b.x in
+    let M = a.y * b.y + minus (a.x * b.x) in
+    let D = 1 + minus c in
+    let X = next_x X2 Z2 X3 Z3 in
+    let Z = next_z x_1 X2 Z2 X3 Z3 in
+    let da : Same (next_da X2 Z2 X3 Z3) (a.y * m) =
+        muls _ _ _ _ (is_sub X3 Z3 ∙ first.is) (is_add X2 Z2) ∙ by_ring (reify var) refl in
+    let cb : Same (next_cb X2 Z2 X3 Z3) (b.y * m) =
+        muls _ _ _ _ (is_add X3 Z3) (is_sub X2 Z2 ∙ second.is) ∙ by_ring (reify var) refl in
+    let sum = adds _ _ _ _ da cb in
+    let difference = subs _ _ _ _ da cb in
+    let is_x : Same X (S * S * (m * m)) = muls _ _ _ _ sum sum ∙ by_ring (reify var) refl in
+    let is_z : Same Z (x_1 * (T * T * (m * m))) =
+        muls x_1 x_1 _ _ refl (muls _ _ _ _ difference difference ∙ by_ring (reify var) refl) in
+    let c_there = (under a b one other).0 in
+    -- Both sides, times g (1 + c)
+    let low : Same (g * (1 + c)) (1 + c + minus M) =
+        let start : Same (g * (1 + c)) (1 + c + minus (y1 * (1 + c))) = by_ring (reify var) refl in
+        start ∙ added _ _ _ _ refl (multiplied (p - 1) (p - 1) _ _ refl apart) in
+    let high : Same (x_1 * (g * (1 + c))) (1 + c + M) =
+        let start : Same (x_1 * (g * (1 + c))) (x_1 * g * (1 + c)) = by_ring (reify var) refl in
+        let end : Same ((1 + y1) * (1 + c)) (1 + c + y1 * (1 + c)) = by_ring (reify var) refl in
+        start ∙ multiplied _ _ _ _ is_u refl ∙ end ∙ added _ _ _ _ refl apart in
+    let left : Same (X * (D + minus N) * (g * (1 + c))) (S * S * ((D + minus N) * (1 + c + minus M)) * (m * m)) =
+        let end : Same (S * S * (m * m) * (D + minus N) * (1 + c + minus M))
+              (S * S * ((D + minus N) * (1 + c + minus M)) * (m * m)) = by_ring (reify var) refl in
+        multiplied _ _ _ _ (multiplied _ _ _ _ is_x refl) low ∙ end in
+    let right : Same (Z * (D + N) * (g * (1 + c))) (T * T * ((D + N) * (1 + c + M)) * (m * m)) =
+        let start : Same (x_1 * (T * T * (m * m)) * (D + N) * (g * (1 + c)))
+              (T * T * (m * m) * (D + N) * (x_1 * (g * (1 + c)))) = by_ring (reify var) refl in
+        let end : Same (T * T * (m * m) * (D + N) * (1 + c + M)) (T * T * ((D + N) * (1 + c + M)) * (m * m)) =
+            by_ring (reify var) refl in
+        multiplied _ _ _ _ (multiplied _ _ _ _ is_z refl) refl ∙ start ∙ multiplied _ _ _ _ refl high ∙ end in
+    let same : Same (X * (D + minus N)) (Z * (D + N)) =
+        cancel _ _ (g * (1 + c)) (product-ne _ _ g_there c_there)
+          (left ∙ multiplied _ _ _ _ (crossed a.x a.y b.x b.y one.on other.on) refl ∙ sym right) in
+    let is = settle X Z N D (join a b).y (under a b one other).1 (join-y a b one other) same in
+    let m_there = product-ne _ _ second.there first.there in
+    let mm_there = product-ne m m m_there m_there in
+    record {
+      there = λ none.
+        let nothing = both_zero X Z none (is ∙ times_zero _ _ none) in
+        next-apart y1 a b one other g_there
+          (λ zero_it. product-ne x_1 g x_there g_there (is_u ∙ zero_it)) apart
+          (square_zero S (without (S * S) (m * m) mm_there (sym is_x ∙ nothing.0)))
+          (square_zero T
+            (without (T * T) (m * m) mm_there
+              (elim (product_zero x_1 _ (sym is_z ∙ nothing.1)) [
+                | inl wrong ↦ absurd (x_there wrong)
+                | inr it ↦ it
+              ])));
+      is = is;
+    }
+  where
+    without : (u v : ℕ) → ¬ Zero v → Zero (u * v) → Zero u
+    without u v there none = elim (product_zero u v none) [ inl it ↦ it | inr wrong ↦ absurd (there wrong) ]
+
+    square_zero : (u : ℕ) → Zero (u * u) → Zero u
+    square_zero u none = elim (product_zero u u none) [ inl it ↦ it | inr it ↦ it ]
+
+    -- Only two points of order 4 have y = 0, and their difference has u = 0 or is neutral.
+    next-apart : (y1 : ℕ) (a b : Spot) → Fine a → Fine b → ¬ Zero (1 + minus y1) → ¬ Zero (1 + y1) → Apart y1 a b
+        → Zero (a.y + b.y) → Zero (a.y + minus b.y) → ⊥
+    next-apart y1 a b one other g_there h_there apart sum difference =
+        let (ya, yb) = both_zero a.y b.y sum difference in
+        let c_zero : Zero (cross a b) = times_zero (d * a.x * b.x * a.y) b.y yb in
+        let square : (x y : ℕ) → Same (left_of y) (right_of d x y) → Zero y → Same (x * x) (p - 1) =
+            λ x y on none.
+              let left : Zero (y * y) = times_zero y y none in
+              let right : Zero (d * x * x * y * y) = times_zero (d * x * x * y) y none in
+              omega only (left, right, on) in
+        let is : Same (y1 * 1) (0 + minus (a.x * b.x)) =
+            multiplied y1 y1 _ _ refl (sym (added 1 1 _ 0 refl c_zero)) ∙ apart
+              ∙ added _ _ _ _ (times_zero a.y b.y yb) refl in
+        let turn : Same (y1 * y1) (y1 * 1 * (y1 * 1)) = by_ring (reify var) refl in
+        let end : Same ((0 + minus (a.x * b.x)) * (0 + minus (a.x * b.x))) (a.x * a.x * (b.x * b.x)) =
+            by_ring (reify var) refl in
+        let one_is : Same (y1 * y1) 1 =
+            turn ∙ multiplied _ _ _ _ is is ∙ end
+              ∙ multiplied _ (p - 1) _ (p - 1) (square a.x a.y one.on ya) (square b.x b.y other.on yb) ∙ omega in
+        let flat : Same ((1 + minus y1) * (1 + y1)) (1 + minus (y1 * y1)) = by_ring (reify var) refl in
+        product-ne _ _ g_there h_there
+          (flat ∙ added 1 1 _ ((p - 1) * 1) refl (multiplied (p - 1) (p - 1) (y1 * y1) 1 refl one_is) ∙ omega)
+
+-- ---- The start and the end
+
+start-stands : (a : Spot) → ¬ Zero (1 + minus a.y) → Stands (u_of a) 1 a
+unfolding u_of
+start-stands a there =
+    let u = u_of a in
+    let g = 1 + minus a.y in
+    let is_u : Same (u * g) (1 + a.y) = over-times _ _ there in
+    let sum : Same ((u + 1) * g) 2 =
+        let start : Same ((u + 1) * g) (u * g + g) = by_ring (reify var) refl in
+        let end : Same (1 + a.y + g) 2 = by_ring {t = 2} (reify var) refl in
+        start ∙ added _ _ _ _ is_u refl ∙ end in
+    let difference : Same ((u + minus 1) * g) (a.y * 2) =
+        let start : Same ((u + minus 1) * g) (u * g + minus g) = by_ring (reify var) refl in
+        let end : Same (1 + a.y + minus g) (a.y * 2) = by_ring (reify var) refl in
+        start ∙ added _ _ _ _ is_u refl ∙ end in
+    let turn : Same (a.y * ((u + 1) * g)) (a.y * (u + 1) * g) = by_ring (reify var) refl in
+    record {
+      there = λ none. absurd (omega only (sym sum ∙ zero_times (u + 1) g none));
+      is = cancel _ _ g there (difference ∙ multiplied a.y a.y _ _ refl (sym sum) ∙ turn);
+    }
+
+-- The ladder's last line.
+end-stands : (X Z : ℕ) (a : Spot) → Stands X Z a → mul X (power Z (p - 2)) ≡ u_of a
+unfolding u_of over inverse mul
+end-stands X Z a stands =
+    let y = a.y in
+    let g = 1 + minus y in
+    let z_way : Zero Z ⊎ ¬ Zero Z = omega in
+    elim z_way [
+      | inl none ↦
+        let x_there : ¬ Zero X = λ x_none. stands.there (added X 0 Z 0 x_none none) in
+        let g_zero : Zero g =
+            let sum : Same (X + Z) X = omega only none in
+            let difference : Same (X + minus Z) X = omega only none in
+            let same : Same X (y * X) = sym difference ∙ stands.is ∙ multiplied y y _ _ refl sum in
+            let turn : Same (g * X) 0 = borrow (g * X) 0 X (y * X) same (by_ring (reify var) refl) in
+            elim (product_zero g X turn) [ inl it ↦ it | inr wrong ↦ absurd (x_there wrong) ] in
+        over-zero X Z none ∙ sym (over-zero (1 + y) g g_zero)
+      | inr z_there ↦
+        let g_there : ¬ Zero g = λ none.
+          let y_one : Same y 1 = omega only none in
+          let same : Same (X + minus Z) (1 * (X + Z)) = stands.is ∙ multiplied _ _ _ _ y_one refl in
+          let twice : Same (2 * Z) 0 =
+              borrow (2 * Z) 0 (1 * (X + Z)) (X + minus Z) (sym same) (by_ring (reify var) refl) in
+          product-ne 2 Z omega z_there twice in
+        let u = over (1 + y) g in
+        let turn : Same (u * Z * g) (u * g * Z) = by_ring (reify var) refl in
+        let end : Same ((1 + y) * Z) (X * g) = borrow _ _ _ _ (sym stands.is) (by_ring (reify var) refl) in
+        is_over u X Z (over-small (1 + y) g) z_there
+          (cancel (u * Z) X g g_there (turn ∙ multiplied _ _ _ _ (over-times (1 + y) g g_there) refl ∙ end))
+    ]
+
+-- ---- The loop
+
+-- What the variables stand for when the scalar's bits so far are the number m.
+record Holds (s : Ladder) (m : ℕ) (P : Spot) : Type 0 where
+  bit : s.swap < 2
+  lower : Stands (cswap_first s.swap s.x_2 s.x_3) (cswap_first s.swap s.z_2 s.z_3) (mult m P)
+  upper : Stands (cswap_second s.swap s.x_2 s.x_3) (cswap_second s.swap s.z_2 s.z_3) (mult (m + 1) P)
+
+apart-of : (m : ℕ) (P : Spot) → Fine P → Apart P.y (mult (m + 1) P) (mult m P)
+unfolding mult
+apart-of m P fine =
+    let a = mult (m + 1) P in
+    let b = mult m P in
+    let b_fine = mult-fine m P fine in
+    let a_fine = mult-fine (m + 1) P fine in
+    let c = opposite b in
+    let c_fine = opposite-fine b b_fine in
+    let back : join a c ≡ P =
+        ap (λ a. join a c) {y = join P b} (ap (λ k. mult k P) {y = suc m} omega)
+          ∙ join-associative P b c fine b_fine c_fine ∙ ap (join P) (join-opposite b b_fine)
+          ∙ join-commutative P zero_spot ∙ join-zero P fine in
+    let x = is_sub 0 b.x in
+    let turn : Same (P.y * (1 + cross a b)) (P.y * (1 + minus (d * a.x * (0 + minus b.x) * a.y * b.y))) =
+        by_ring (reify var) refl in
+    let under_it : Same (d * a.x * (0 + minus b.x) * a.y * b.y) (cross a c) =
+        multiplied _ _ _ _ (multiplied _ _ _ _ (multiplied (d * a.x) (d * a.x) _ _ refl (sym x)) refl) refl in
+    let end : Same (a.y * b.y + a.x * (0 + minus b.x)) (a.y * b.y + minus (a.x * b.x)) = by_ring (reify var) refl in
+    turn ∙ multiplied P.y P.y _ _ refl (added 1 1 _ _ refl (multiplied (p - 1) (p - 1) _ _ refl under_it))
+      ∙ ap (λ q. q.y * (1 + minus (cross a c)) % p) (sym back) ∙ join-y a c a_fine c_fine
+      ∙ added _ _ _ _ refl (multiplied a.x a.x _ _ refl x) ∙ end
+
+turned : (y1 : ℕ) (a b : Spot) → Apart y1 a b → Apart y1 b a
+turned y1 a b apart =
+    let left : y1 * (1 + cross b a) ≡ y1 * (1 + cross a b) = omega in
+    let right : a.y * b.y + minus (a.x * b.x) ≡ b.y * a.y + minus (b.x * a.x) = omega in
+    ap (λ x. x % p) left ∙ apart ∙ ap (λ x. x % p) right
+
+-- The two halves of a pass, for the bits 0 and 1. (X2 : Z2) is the pair that is doubled.
+even-stands : (X2 Z2 X3 Z3 m : ℕ) (P : Spot) → Fine P → ¬ Zero (u_of P) → ¬ Zero (1 + minus P.y)
+    → Stands X2 Z2 (mult m P) → Stands X3 Z3 (mult (m + 1) P)
+    → Stands (double_x X2 Z2) (double_z X2 Z2) (mult (2 * m + 0) P)
+      × Stands (next_x X2 Z2 X3 Z3) (next_z (u_of P) X2 Z2 X3 Z3) (mult (2 * m + 0 + 1) P)
+unfolding u_of
+even-stands X2 Z2 X3 Z3 m P fine u_there g_there low high =
+    let a = mult (m + 1) P in
+    let b = mult m P in
+    let a_fine = mult-fine (m + 1) P fine in
+    let b_fine = mult-fine m P fine in
+    (subst (Stands _ _) (sym (mult-add m m P fine) ∙ ap (λ k. mult k P) {y = 2 * m + 0} omega)
+        (double-stands X2 Z2 b b_fine low),
+     subst (Stands _ _) (sym (mult-add (m + 1) m P fine) ∙ ap (λ k. mult k P) {y = 2 * m + 0 + 1} omega)
+        (next-stands (u_of P) P.y X2 Z2 X3 Z3 a b a_fine b_fine u_there g_there (over-times _ _ g_there)
+          (apart-of m P fine) high low))
+
+odd-stands : (X2 Z2 X3 Z3 m : ℕ) (P : Spot) → Fine P → ¬ Zero (u_of P) → ¬ Zero (1 + minus P.y)
+    → Stands X3 Z3 (mult m P) → Stands X2 Z2 (mult (m + 1) P)
+    → Stands (next_x X2 Z2 X3 Z3) (next_z (u_of P) X2 Z2 X3 Z3) (mult (2 * m + 1) P)
+      × Stands (double_x X2 Z2) (double_z X2 Z2) (mult (2 * m + 1 + 1) P)
+unfolding u_of
+odd-stands X2 Z2 X3 Z3 m P fine u_there g_there low high =
+    let a = mult m P in
+    let b = mult (m + 1) P in
+    let a_fine = mult-fine m P fine in
+    let b_fine = mult-fine (m + 1) P fine in
+    (subst (Stands _ _) (sym (mult-add m (m + 1) P fine) ∙ ap (λ k. mult k P) {y = 2 * m + 1} omega)
+        (next-stands (u_of P) P.y X2 Z2 X3 Z3 a b a_fine b_fine u_there g_there (over-times _ _ g_there)
+          (turned P.y b a (apart-of m P fine)) low high),
+     subst (Stands _ _) (sym (mult-add (m + 1) (m + 1) P fine) ∙ ap (λ k. mult k P) {y = 2 * m + 1 + 1} omega)
+        (double-stands X2 Z2 b b_fine high))
+
+pass-holds : (x_2 z_2 x_3 z_3 swap k_t m : ℕ) (P : Spot) → Fine P → ¬ Zero (u_of P) → ¬ Zero (1 + minus P.y) → k_t < 2
+    → Holds (record { x_2 = x_2; z_2 = z_2; x_3 = x_3; z_3 = z_3; swap = swap }) m P
+    → Holds (pass (u_of P) k_t (record { x_2 = x_2; z_2 = z_2; x_3 = x_3; z_3 = z_3; swap = swap })) (2 * m + k_t) P
+unfolding pass
+pass-holds x_2 z_2 x_3 z_3 zero zero m P fine u_there g_there small holds =
+    let both = even-stands x_2 z_2 x_3 z_3 m P fine u_there g_there holds.lower holds.upper in
+    record { bit = omega; lower = both.0; upper = both.1 }
+pass-holds x_2 z_2 x_3 z_3 (suc zero) zero m P fine u_there g_there small holds =
+    let both = even-stands x_3 z_3 x_2 z_2 m P fine u_there g_there holds.lower holds.upper in
+    record { bit = omega; lower = both.0; upper = both.1 }
+pass-holds x_2 z_2 x_3 z_3 zero (suc zero) m P fine u_there g_there small holds =
+    let both = odd-stands x_3 z_3 x_2 z_2 m P fine u_there g_there holds.lower holds.upper in
+    record { bit = omega; lower = both.0; upper = both.1 }
+pass-holds x_2 z_2 x_3 z_3 (suc zero) (suc zero) m P fine u_there g_there small holds =
+    let both = odd-stands x_2 z_2 x_3 z_3 m P fine u_there g_there holds.lower holds.upper in
+    record { bit = omega; lower = both.0; upper = both.1 }
+pass-holds x_2 z_2 x_3 z_3 (suc (suc _)) _ m P fine u_there g_there small holds = absurd (omega only holds.bit)
+pass-holds x_2 z_2 x_3 z_3 zero (suc (suc _)) m P fine u_there g_there small holds = absurd (omega only small)
+pass-holds x_2 z_2 x_3 z_3 (suc zero) (suc (suc _)) m P fine u_there g_there small holds = absurd (omega only small)
+
+-- One bit more of k.
+more_bits : (k n : ℕ) → suc n ≤ 255 → k / 2 ^ (255 - suc n) ≡ 2 * (k / 2 ^ (255 - n)) + k / 2 ^ (254 - n) % 2
+more_bits k n small =
+    let e = 254 - n in
+    let same : 255 - suc n ≡ e = omega in
+    let next : 2 ^ (255 - n) ≡ 2 ^ e * 2 = ap (λ i. 2 ^ i) {y = suc e} (omega only small) ∙ pow-suc 2 e in
+    let half : k / 2 ^ (255 - n) ≡ k / 2 ^ e / 2 = ap (λ x. k / x) next ∙ sym (div-div-eq-div-mul k (2 ^ e) 2) in
+    ap (λ i. k / 2 ^ i) same ∙ omega only half
+
+loop-holds : (k n : ℕ) (P : Spot) → Fine P → ¬ Zero (u_of P) → ¬ Zero (1 + minus P.y) → k < 2 ^ 255 → n ≤ 255
+    → Holds (passes k (u_of P) n) (k / 2 ^ (255 - n)) P
+unfolding passes mult
+loop-holds k zero P fine u_there g_there small within =
+    let none : 0 ≡ k / 2 ^ 255 = omega only small in
+    subst (λ m. Holds (passes k (u_of P) 0) m P) none
+      (record {
+        bit = omega;
+        lower = record { there = omega; is = refl };
+        upper = subst (Stands _ _) (sym (join-commutative P zero_spot ∙ join-zero P fine)) (start-stands P g_there);
+      })
+loop-holds k (suc n) P fine u_there g_there small within =
+    let s = passes k (u_of P) n in
+    subst (λ m. Holds (passes k (u_of P) (suc n)) m P) (sym (more_bits k n within))
+      (pass-holds s.x_2 s.z_2 s.x_3 s.z_3 s.swap (k / 2 ^ (254 - n) % 2) _ P fine u_there g_there omega
+        (loop-holds k n P fine u_there g_there small (omega only within)))
+
+-- ---- The u-coordinate 0
+
+-- It belongs to the point (0, -1), and stands for the neutral point (0, 1) too. The multiples are these two points.
+
+flat-zero : (a : Spot) → Fine a → Zero a.x → u_of a ≡ 0
+unfolding u_of
+flat-zero a fine none =
+    let y = a.y in
+    let xx : Zero (a.x * a.x) = times_zero a.x a.x none in
+    let last : Zero (d * a.x * a.x * y * y) =
+        zero_times _ y (zero_times _ y (times_zero (d * a.x) a.x none)) in
+    let one : Same (y * y) 1 = fine.on ∙ added _ 1 _ 0 (added 1 1 _ 0 refl xx) last in
+    let turn : Same ((1 + y) * (1 + minus y)) (1 + minus (y * y)) = by_ring (reify var) refl in
+    let nothing : Zero ((1 + y) * (1 + minus y)) =
+        turn ∙ added 1 1 _ ((p - 1) * 1) refl (multiplied (p - 1) (p - 1) (y * y) 1 refl one) ∙ omega in
+    elim (product_zero _ _ nothing) [
+      | inl top ↦ zero-over _ _ top
+      | inr bottom ↦ over-zero _ _ bottom
+    ]
+
+zero-flat : (a : Spot) → Fine a → Zero (u_of a) → Zero a.x
+unfolding u_of
+zero-flat a fine none =
+    let y = a.y in
+    let g = 1 + minus y in
+    let g_way : Zero g ⊎ ¬ Zero g = omega in
+    let turn : Same ((1 + y) * g) (1 + minus (y * y)) = by_ring (reify var) refl in
+    let nothing : Zero ((1 + y) * g) =
+        elim g_way [
+          | inl it ↦ times_zero (1 + y) g it
+          | inr there ↦ zero_times (1 + y) g (sym (over-times (1 + y) g there) ∙ zero_times _ g none)
+        ] in
+    let one : Same (y * y) 1 = omega only (sym turn ∙ nothing) in
+    let same : Same (a.x * a.x * (1 + d)) 0 =
+        let start : Same (d * a.x * a.x * y * y) (d * a.x * a.x * (y * y)) = by_ring (reify var) refl in
+        let all : Same 1 (1 + a.x * a.x + d * a.x * a.x * 1) =
+            sym one ∙ fine.on
+              ∙ added _ _ _ _ refl (start ∙ multiplied (d * a.x * a.x) (d * a.x * a.x) _ _ refl one) in
+        borrow (a.x * a.x * (1 + d)) 0 (1 + a.x * a.x + d * a.x * a.x * 1) 1 (sym all) (by_ring (reify var) refl) in
+    elim (product_zero (a.x * a.x) (1 + d) same) [
+      | inl square ↦ elim (product_zero a.x a.x square) [ inl it ↦ it | inr it ↦ it ]
+      | inr wrong ↦ absurd (omega only wrong)
+    ]
+
+mult-flat : (m : ℕ) (P : Spot) → Zero P.x → Zero (mult m P).x
+unfolding mult join
+mult-flat zero P none = refl
+mult-flat (suc m) P none =
+    let q = mult m P in
+    ap (λ x. x % p)
+      (zero-over (P.x * q.y + P.y * q.x) _
+        (added _ 0 _ 0 (zero_times P.x q.y none) (times_zero P.y q.x (mult-flat m P none))))
+
+record Dead (s : Ladder) : Type 0 where
+  bit : s.swap < 2
+  one : Zero (s.x_2 * s.z_2)
+  other : Zero (s.x_3 * s.z_3)
+
+double-dead : (X Z : ℕ) → Zero (X * Z) → Zero (double_x X Z * double_z X Z)
+double-dead X Z none =
+    let sum = is_add X Z in
+    let difference = is_sub X Z in
+    let four : Same (double_e X Z) (4 * (X * Z)) =
+        subs _ _ _ _ (muls _ _ _ _ sum sum) (muls _ _ _ _ difference difference) ∙ by_ring (reify var) refl in
+    times_zero (double_x X Z) _
+      (is_mul (double_e X Z) _ ∙ zero_times (double_e X Z) _ (four ∙ times_zero 4 (X * Z) none))
+
+next-dead : (x_1 X2 Z2 X3 Z3 : ℕ) → Zero x_1 → Zero (next_x X2 Z2 X3 Z3 * next_z x_1 X2 Z2 X3 Z3)
+next-dead x_1 X2 Z2 X3 Z3 none = times_zero (next_x X2 Z2 X3 Z3) _ (is_mul x_1 _ ∙ zero_times x_1 _ none)
+
+pass-dead : (x_1 x_2 z_2 x_3 z_3 swap k_t : ℕ) → Zero x_1 → k_t < 2
+    → Dead (record { x_2 = x_2; z_2 = z_2; x_3 = x_3; z_3 = z_3; swap = swap })
+    → Dead (pass x_1 k_t (record { x_2 = x_2; z_2 = z_2; x_3 = x_3; z_3 = z_3; swap = swap }))
+unfolding pass
+pass-dead x_1 x_2 z_2 x_3 z_3 zero zero none small dead =
+    record { bit = small; one = double-dead x_2 z_2 dead.one; other = next-dead x_1 x_2 z_2 x_3 z_3 none }
+pass-dead x_1 x_2 z_2 x_3 z_3 (suc zero) zero none small dead =
+    record { bit = small; one = double-dead x_3 z_3 dead.other; other = next-dead x_1 x_3 z_3 x_2 z_2 none }
+pass-dead x_1 x_2 z_2 x_3 z_3 zero (suc zero) none small dead =
+    record { bit = small; one = double-dead x_3 z_3 dead.other; other = next-dead x_1 x_3 z_3 x_2 z_2 none }
+pass-dead x_1 x_2 z_2 x_3 z_3 (suc zero) (suc zero) none small dead =
+    record { bit = small; one = double-dead x_2 z_2 dead.one; other = next-dead x_1 x_2 z_2 x_3 z_3 none }
+pass-dead x_1 x_2 z_2 x_3 z_3 (suc (suc _)) _ none small dead = absurd (omega only dead.bit)
+pass-dead x_1 x_2 z_2 x_3 z_3 zero (suc (suc _)) none small dead = absurd (omega only small)
+pass-dead x_1 x_2 z_2 x_3 z_3 (suc zero) (suc (suc _)) none small dead = absurd (omega only small)
+
+loop-dead : (k x_1 n : ℕ) → Zero x_1 → Dead (passes k x_1 n)
+unfolding passes
+loop-dead k x_1 zero none = record { bit = omega; one = refl; other = zero_times x_1 1 none }
+loop-dead k x_1 (suc n) none =
+    let s = passes k x_1 n in
+    pass-dead x_1 s.x_2 s.z_2 s.x_3 s.z_3 s.swap (k / 2 ^ (254 - n) % 2) none omega (loop-dead k x_1 n none)
+
+quotient-dead : (X Z : ℕ) → Zero (X * Z) → mul X (power Z (p - 2)) ≡ 0
+unfolding mul over inverse
+quotient-dead X Z none =
+    elim (product_zero X Z none) [
+      | inl top ↦ zero-over X Z top
+      | inr bottom ↦ over-zero X Z bottom
+    ]
+
+last-dead : (x_2 z_2 x_3 z_3 swap : ℕ)
+    → Dead (record { x_2 = x_2; z_2 = z_2; x_3 = x_3; z_3 = z_3; swap = swap })
+    → mul (cswap_first swap x_2 x_3) (power (cswap_first swap z_2 z_3) (p - 2)) ≡ 0
+last-dead x_2 z_2 x_3 z_3 zero dead = quotient-dead x_2 z_2 dead.one
+last-dead x_2 z_2 x_3 z_3 (suc zero) dead = quotient-dead x_3 z_3 dead.other
+last-dead x_2 z_2 x_3 z_3 (suc (suc _)) dead = absurd (omega only dead.bit)
+
+-- ---- All together
+
+u-neutral : (P : Spot) → Zero (1 + minus P.y) → u_of P ≡ 0
+unfolding u_of
+u-neutral P none = over-zero (1 + P.y) (1 + minus P.y) none
+
+pub ladder-is : (k : ℕ) (P : Spot) → Fine P → k < 2 ^ 255 → ladder k (u_of P) ≡ u_of (mult k P)
+unfolding ladder
+ladder-is k P fine small =
+    let u = u_of P in
+    let s = passes k u 255 in
+    let way : Zero u ⊎ ¬ Zero u = omega in
+    elim way [
+      | inl none ↦
+        last-dead s.x_2 s.z_2 s.x_3 s.z_3 s.swap (loop-dead k u 255 none)
+          ∙ sym (flat-zero (mult k P) (mult-fine k P fine) (mult-flat k P (zero-flat P fine none)))
+      | inr u_there ↦
+        let g_there : ¬ Zero (1 + minus P.y) = λ none. u_there (ap (λ x. x % p) (u-neutral P none)) in
+        let whole : k / 2 ^ (255 - 255) ≡ k = omega in
+        end-stands _ _ _ (loop-holds k 255 P fine u_there g_there small omega).lower
+          ∙ ap (λ m. u_of (mult m P)) whole
+    ]

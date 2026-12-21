@@ -1,0 +1,51 @@
+-- Copyright 2026 The x25519-dalek-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Public keys.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Keys ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌%◌, ◌^◌
+from Rattle.x25519_dalek.crate.needs use
+    keys-impl-From-EphemeralSecret-for-PublicKey-from-returns-goal,
+    keys-impl-From-ReusableSecret-for-PublicKey-from-returns-goal,
+    keys-impl-From-StaticSecret-for-PublicKey-from-returns-goal,
+    keys-impl-PartialEq-for-PublicKey-eq-returns-goal
+from Rattle.x25519_dalek.specs use decode_u_coordinate, p, public_key, same_key
+from Rattle.x25519_dalek.specs.Lemmas.Bytes use decode_u_coordinate-is
+from native.Bool use eqb
+from native.List use replicate
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub keys-impl-PartialEq-for-PublicKey-eq-returns {𝓁} : keys-impl-PartialEq-for-PublicKey-eq-returns-goal {𝓁}
+keys-impl-PartialEq-for-PublicKey-eq-returns known =
+    let a = known.fields_of-self in
+    let b = known.fields_of-other in
+    let one : known.from_number.result ≡ decode_u_coordinate a.bytes % p =
+        known.from_number.ensures.value ∙ ap (λ n. n % 2 ^ 255 % p) known.load.ensures.value
+          ∙ ap (λ n. n % p) (sym (decode_u_coordinate-is a.bytes known.ranges-fields_of-self.self-bytes-length
+              known.ranges-fields_of-self.self-bytes-items)) in
+    let other : known.from_number-2.result ≡ decode_u_coordinate b.bytes % p =
+        known.from_number-2.ensures.value ∙ ap (λ n. n % 2 ^ 255 % p) known.load-2.ensures.value
+          ∙ ap (λ n. n % p) (sym (decode_u_coordinate-is b.bytes known.ranges-fields_of-other.other-bytes-length
+              known.ranges-fields_of-other.other-bytes-items)) in
+    known.equal.ensures.value ∙ ap₂ eqb one other ∙ sym (ap₂ same_key a.is b.is)
+
+pub keys-impl-From-EphemeralSecret-for-PublicKey-from-returns {𝓁}
+    : keys-impl-From-EphemeralSecret-for-PublicKey-from-returns-goal {𝓁}
+unfolding replicate
+keys-impl-From-EphemeralSecret-for-PublicKey-from-returns known =
+    known.x25519.ensures.value ∙ sym (ap public_key known.fields_of-secret.is)
+
+pub keys-impl-From-ReusableSecret-for-PublicKey-from-returns {𝓁}
+    : keys-impl-From-ReusableSecret-for-PublicKey-from-returns-goal {𝓁}
+unfolding replicate
+keys-impl-From-ReusableSecret-for-PublicKey-from-returns known =
+    known.x25519.ensures.value ∙ sym (ap public_key known.fields_of-secret.is)
+
+pub keys-impl-From-StaticSecret-for-PublicKey-from-returns {𝓁}
+    : keys-impl-From-StaticSecret-for-PublicKey-from-returns-goal {𝓁}
+unfolding replicate
+keys-impl-From-StaticSecret-for-PublicKey-from-returns known =
+    known.x25519.ensures.value ∙ sym (ap public_key known.fields_of-secret.is)

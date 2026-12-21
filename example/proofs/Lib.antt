@@ -1,0 +1,40 @@
+-- Copyright 2026 The x25519-dalek-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ
+from Rattle.core.specs.Lemmas.Traits.CmpLists use list_eq_itself
+from Rattle.core.specs.Traits.Cmp use is_eq, list_eq, nat_cmp
+from Rattle.example.crate.needs use exchange-assert!abort-else-eq-allowed-goal
+from Rattle.x25519_dalek.specs use public_key, x25519
+from Rattle.x25519_dalek.specs.Lemmas.Agreement use agreement
+from std.Bool use false, true
+from std.Path use ap, ap₂, sym, ◌∙◌, ◌≡◌
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- Both sides have the same secret, so the comparison doesn't give `false`.
+pub exchange-assert!abort-else-eq-allowed {𝓁} : exchange-assert!abort-else-eq-allowed-goal {𝓁}
+exchange-assert!abort-else-eq-allowed known =
+    let a = known.args.alice in
+    let b = known.args.bob in
+    let bytes = known.ranges in
+    let for_alice : known.to_bytes-for_alice.result ≡ x25519 a (public_key b) =
+        known.to_bytes-for_alice.ensures.value ∙ known.diffie_hellman.ensures.value
+          ∙ ap₂ x25519 known.from-alice.ensures.value
+              (known.from-bob_public.ensures.value ∙ ap public_key known.from-bob.ensures.value) in
+    let for_bob : known.to_bytes-for_bob.result ≡ x25519 b (public_key a) =
+        known.to_bytes-for_bob.ensures.value ∙ known.diffie_hellman-2.ensures.value
+          ∙ ap₂ x25519 known.from-bob.ensures.value
+              (known.from-alice_public.ensures.value ∙ ap public_key known.from-alice.ensures.value) in
+    let same : known.to_bytes-for_alice.result ≡ known.to_bytes-for_bob.result =
+        for_alice ∙ agreement a b bytes.alice-length bytes.alice-items bytes.bob-length bytes.bob-items ∙ sym for_bob in
+    let one = known.to_bytes-for_alice.result in
+    let other = known.to_bytes-for_bob.result in
+    let test = λ (x y : ℕ). is_eq (nat_cmp x y) in
+    let alike : list_eq test one other ≡ true =
+        ap (list_eq test one) (sym same) ∙ list_eq_itself test one (λ x. grind) in
+    let apart : list_eq test one other ≡ false = sym known.assert!eq.ensures.value ∙ known.assert!if-eq.is in
+    absurd (grind only (alike, apart))
